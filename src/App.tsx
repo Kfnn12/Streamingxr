@@ -96,7 +96,25 @@ export default function App() {
       setCurrentView('search');
       try {
         const res = await fetchFromApi(`/api/kaido/anime/search?q=${encodeURIComponent(searchQuery)}`);
-        setSearchResults((res.data || res.results || res.animes || []).map(normalizeAnime));
+        const items = res.data || res.results || res.animes || [];
+        
+        const detailedItems = await Promise.all(
+          items.map(async (item: any) => {
+            try {
+              const detailRes = await fetchFromApi(`/api/kaido/anime/${item.id}`);
+              const data = detailRes.data || detailRes;
+              return {
+                ...normalizeAnime(item),
+                status: data.status,
+                genres: data.genres
+              };
+            } catch (err) {
+              return normalizeAnime(item);
+            }
+          })
+        );
+        
+        setSearchResults(detailedItems);
       } catch (err) {
         console.error(err);
       } finally {
@@ -394,14 +412,60 @@ function HomeView({ data, spotlightIndex, onShowCategory, onShowDetails, watchli
 }
 
 function SearchView({ query, results, onBack, onShowDetails, watchlist, onToggleWatchlist }: any) {
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [genreFilter, setGenreFilter] = useState('all');
+
+  const filteredResults = results.filter((anime: any) => {
+    if (typeFilter !== 'all' && anime.type?.toLowerCase() !== typeFilter.toLowerCase()) return false;
+    if (statusFilter !== 'all' && anime.status?.toLowerCase() !== statusFilter.toLowerCase()) return false;
+    if (genreFilter !== 'all' && !anime.genres?.some((g: string) => g.toLowerCase() === genreFilter.toLowerCase())) return false;
+    return true;
+  });
+
   return (
     <div className="max-w-7xl mx-auto px-6 py-12">
       <button onClick={onBack} className="flex items-center gap-2 text-blue-400 hover:text-blue-500 mb-4 font-medium">
         <ArrowLeft className="w-4 h-4" /> Back to Home
       </button>
       <h1 className="text-3xl sm:text-4xl font-black mb-8">Results for "{query}"</h1>
+      
+      <div className="flex flex-wrap gap-4 mb-8">
+        <select value={typeFilter} onChange={e => setTypeFilter(e.target.value)} className="bg-zinc-800 text-white px-4 py-2 rounded-xl border border-zinc-700 outline-none focus:border-blue-500">
+          <option value="all">All Types</option>
+          <option value="tv">TV</option>
+          <option value="movie">Movie</option>
+          <option value="ova">OVA</option>
+          <option value="special">Special</option>
+          <option value="ona">ONA</option>
+        </select>
+        <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="bg-zinc-800 text-white px-4 py-2 rounded-xl border border-zinc-700 outline-none focus:border-blue-500">
+          <option value="all">All Statuses</option>
+          <option value="finished airing">Finished Airing</option>
+          <option value="currently airing">Currently Airing</option>
+          <option value="not yet aired">Not yet aired</option>
+        </select>
+        <select value={genreFilter} onChange={e => setGenreFilter(e.target.value)} className="bg-zinc-800 text-white px-4 py-2 rounded-xl border border-zinc-700 outline-none focus:border-blue-500">
+          <option value="all">All Genres</option>
+          <option value="action">Action</option>
+          <option value="adventure">Adventure</option>
+          <option value="comedy">Comedy</option>
+          <option value="drama">Drama</option>
+          <option value="fantasy">Fantasy</option>
+          <option value="horror">Horror</option>
+          <option value="mecha">Mecha</option>
+          <option value="mystery">Mystery</option>
+          <option value="romance">Romance</option>
+          <option value="sci-fi">Sci-Fi</option>
+          <option value="slice of life">Slice of Life</option>
+          <option value="sports">Sports</option>
+          <option value="supernatural">Supernatural</option>
+          <option value="thriller">Thriller</option>
+        </select>
+      </div>
+
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-6">
-        {results.map((anime: any) => (
+        {filteredResults.length > 0 ? filteredResults.map((anime: any) => (
           <AnimeCard 
             key={anime.id} 
             anime={anime} 
@@ -409,7 +473,9 @@ function SearchView({ query, results, onBack, onShowDetails, watchlist, onToggle
             isWatchlisted={watchlist?.some((a: any) => a.id === anime.id)}
             onToggleWatchlist={(e) => { e.stopPropagation(); onToggleWatchlist(anime); }}
           />
-        ))}
+        )) : (
+          <div className="col-span-full text-center text-zinc-500 py-12">No results match your filters.</div>
+        )}
       </div>
     </div>
   );
@@ -747,13 +813,75 @@ function WatchViewContent({ episode, episodes, anime, onBack, onWatch, watchlist
 
   const togglePlay = () => {
     if (videoRef.current) {
-      if (isPlaying) {
+      if (!videoRef.current.paused) {
         videoRef.current.pause();
       } else {
         videoRef.current.play();
       }
     }
   };
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA') {
+        return;
+      }
+
+      switch (e.code) {
+        case 'Space':
+          e.preventDefault();
+          togglePlay();
+          break;
+        case 'ArrowLeft':
+          e.preventDefault();
+          if (videoRef.current) {
+            videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 5);
+          }
+          break;
+        case 'ArrowRight':
+          e.preventDefault();
+          if (videoRef.current) {
+            videoRef.current.currentTime = Math.min(duration, videoRef.current.currentTime + 5);
+          }
+          break;
+        case 'ArrowUp':
+          e.preventDefault();
+          setVolume(v => {
+            const newVol = Math.min(1, v + 0.1);
+            if (videoRef.current) {
+              videoRef.current.volume = newVol;
+              videoRef.current.muted = newVol === 0;
+            }
+            setIsMuted(newVol === 0);
+            return newVol;
+          });
+          break;
+        case 'ArrowDown':
+          e.preventDefault();
+          setVolume(v => {
+            const newVol = Math.max(0, v - 0.1);
+            if (videoRef.current) {
+              videoRef.current.volume = newVol;
+              videoRef.current.muted = newVol === 0;
+            }
+            setIsMuted(newVol === 0);
+            return newVol;
+          });
+          break;
+        case 'KeyF':
+          e.preventDefault();
+          toggleFullScreen();
+          break;
+        case 'KeyM':
+          e.preventDefault();
+          toggleMute();
+          break;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [duration, isMuted, volume]);
 
   const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
